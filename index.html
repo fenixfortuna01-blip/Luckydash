@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Lucky Dash: Codigo 10</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        canvas {
+            display: block;
+            image-rendering: auto;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .game-text {
+            color: white;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            font-weight: bold;
+            pointer-events: auto;
+        }
+        #lucky-modal {
+            display: none;
+            background: rgba(0, 0, 0, 0.95);
+            border: 4px solid #f59e0b;
+            padding: 2rem;
+            border-radius: 1rem;
+            text-align: center;
+            animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        @keyframes popIn {
+            from { transform: scale(0.5); opacity: 0; }
+            to { transform: scale(1); opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <div class="absolute top-5 left-5 game-text text-2xl">
+            Monedas: <span id="score">0</span> / 10
+        </div>
+
+        <div id="status-screen" class="game-text text-center p-6 bg-black/50 rounded-xl pointer-events-auto">
+            <h1 class="text-5xl mb-4 text-orange-500">Lucky Dash: Codigo 10</h1>
+            <p id="status-msg" class="mb-6 text-xl">¡Recoge 10 monedas y evita las cenizas!</p>
+            <button id="start-btn" onclick="startGame()" class="bg-orange-600 hover:bg-orange-500 px-8 py-3 rounded-full text-xl transition-transform active:scale-95">
+                ¡VOLAR!
+            </button>
+        </div>
+
+        <div id="lucky-modal" class="game-text pointer-events-auto">
+            <h2 class="text-3xl text-yellow-400 mb-2">✨ ¡LO LOGRASTE! ✨</h2>
+            <p class="text-xl mb-4">Felicidades, tu número de la suerte es:</p>
+            <div id="lucky-number" class="text-7xl font-black text-white mb-6 tracking-widest">--</div>
+            <button onclick="startGame()" class="bg-yellow-600 hover:bg-yellow-500 px-6 py-2 rounded-lg transition-colors">
+                Jugar de nuevo
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const statusScreen = document.getElementById('status-screen');
+        const statusMsg = document.getElementById('status-msg');
+        const luckyModal = document.getElementById('lucky-modal');
+        const luckyNumEl = document.getElementById('lucky-number');
+
+        let gameState = 'START';
+        let score = 0;
+        let particles = [];
+        let enemies = [];
+        let coins = [];
+        
+        // Variables para el control de tiempo (Delta Time)
+        let lastTime = 0;
+        const targetFPS = 60;
+
+        const player = {
+            x: 60,
+            y: 0,
+            width: 40,
+            height: 30,
+            targetY: 0,
+            speed: 0.1, // Suavizado de movimiento
+            color: '#ff4d00'
+        };
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            if (gameState === 'START') {
+                player.y = canvas.height / 2;
+                player.targetY = player.y;
+            }
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Control unificado para evitar múltiples disparos
+        function updateTarget(y) {
+            if (gameState === 'PLAYING') {
+                player.targetY = y;
+            }
+        }
+
+        window.addEventListener('mousemove', (e) => updateTarget(e.clientY));
+        
+        window.addEventListener('touchstart', (e) => {
+            updateTarget(e.touches[0].clientY);
+        }, { passive: true });
+
+        window.addEventListener('touchmove', (e) => {
+            updateTarget(e.touches[0].clientY);
+            if (e.cancelable) e.preventDefault();
+        }, { passive: false });
+
+        window.addEventListener('keydown', (e) => {
+            if (gameState === 'PLAYING') {
+                if (e.key === 'ArrowUp') player.targetY -= 80;
+                if (e.key === 'ArrowDown') player.targetY += 80;
+            }
+        });
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.size = Math.random() * 6 + 2;
+                this.speedX = -Math.random() * 4 - 2;
+                this.speedY = (Math.random() - 0.5) * 2;
+                this.life = 1;
+                this.color = color;
+            }
+            update(dt) {
+                this.x += this.speedX * dt;
+                this.y += this.speedY * dt;
+                this.life -= 0.03 * dt;
+            }
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.globalAlpha = Math.max(0, this.life);
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        class Entity {
+            constructor(type) {
+                this.type = type;
+                this.size = type === 'COIN' ? 15 : 20;
+                this.x = canvas.width + 50;
+                this.y = Math.random() * (canvas.height - 100) + 50;
+                this.speed = (Math.random() * 2 + 4);
+            }
+            update(dt) {
+                this.x -= this.speed * dt;
+            }
+            draw() {
+                if (this.type === 'COIN') {
+                    ctx.fillStyle = '#fbbf24';
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = '#d97706';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                    ctx.fillStyle = 'white';
+                    ctx.font = 'bold 12px Arial';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('$', this.x, this.y + 4);
+                } else {
+                    ctx.fillStyle = '#334155';
+                    ctx.beginPath();
+                    ctx.moveTo(this.x, this.y - this.size);
+                    ctx.lineTo(this.x + this.size, this.y);
+                    ctx.lineTo(this.x, this.y + this.size);
+                    ctx.lineTo(this.x - this.size, this.y);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.strokeStyle = '#ef4444';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+            }
+        }
+
+        let spawnTimer = 0;
+        function spawn(dt) {
+            spawnTimer += dt;
+            if (spawnTimer > 20) { // Spawn controlado por tiempo, no por probabilidad pura
+                if (Math.random() < 0.6) enemies.push(new Entity('ENEMY'));
+                if (Math.random() < 0.4) coins.push(new Entity('COIN'));
+                spawnTimer = 0;
+            }
+        }
+
+        function drawPlayer(dt) {
+            // Movimiento suave independiente de los FPS
+            const dy = (player.targetY - player.y);
+            player.y += dy * player.speed * dt;
+            
+            if (player.y < 30) player.y = 30;
+            if (player.y > canvas.height - 30) player.y = canvas.height - 30;
+
+            if (Math.random() > 0.2) {
+                particles.push(new Particle(player.x - 10, player.y, '#ff4d00'));
+            }
+
+            ctx.save();
+            ctx.translate(player.x, player.y);
+            const wingWobble = Math.sin(Date.now() * 0.01) * 10;
+            
+            // Alas
+            ctx.fillStyle = '#dc2626';
+            ctx.beginPath();
+            ctx.moveTo(-10, 0);
+            ctx.quadraticCurveTo(-25, -25 + wingWobble, -45, 5);
+            ctx.fill();
+            
+            // Cuerpo
+            ctx.fillStyle = '#ea580c';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 22, 12, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Cabeza
+            ctx.fillStyle = '#f97316';
+            ctx.beginPath();
+            ctx.arc(15, -6, 9, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Ojo
+            ctx.fillStyle = 'white';
+            ctx.beginPath();
+            ctx.arc(18, -8, 2, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.restore();
+        }
+
+        function checkCollision(a, b) {
+            const dx = a.x - b.x;
+            const dy = a.y - b.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            return distance < (25 + b.size);
+        }
+
+        function gameLoop(currentTime) {
+            // Calcular delta time (dt)
+            if (!lastTime) lastTime = currentTime;
+            let dt = (currentTime - lastTime) / (1000 / targetFPS);
+            if (dt > 2) dt = 2; // Cap para evitar saltos gigantes si hay lag
+            lastTime = currentTime;
+
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            if (gameState === 'PLAYING') {
+                spawn(dt);
+
+                particles.forEach((p, i) => {
+                    p.update(dt);
+                    p.draw();
+                    if (p.life <= 0) particles.splice(i, 1);
+                });
+
+                enemies.forEach((e, i) => {
+                    e.update(dt);
+                    e.draw();
+                    if (checkCollision(player, e)) gameOver();
+                    if (e.x < -100) enemies.splice(i, 1);
+                });
+
+                coins.forEach((c, i) => {
+                    c.update(dt);
+                    c.draw();
+                    if (checkCollision(player, c)) {
+                        score++;
+                        scoreEl.innerText = score;
+                        coins.splice(i, 1);
+                        if (score >= 10) win();
+                    }
+                    if (c.x < -100) coins.splice(i, 1);
+                });
+
+                drawPlayer(dt);
+            } else {
+                // Dibujar fondo estático o partículas lentas en menús
+                ctx.fillStyle = 'rgba(255,255,255,0.05)';
+                ctx.font = '20px Arial';
+                ctx.textAlign = 'center';
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function startGame() {
+            score = 0;
+            scoreEl.innerText = score;
+            enemies = [];
+            coins = [];
+            particles = [];
+            spawnTimer = 0;
+            gameState = 'PLAYING';
+            statusScreen.style.display = 'none';
+            luckyModal.style.display = 'none';
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            statusScreen.style.display = 'block';
+            statusMsg.innerText = "¡Cuidado con las cenizas!";
+            statusMsg.className = "mb-6 text-xl text-red-500";
+        }
+
+        function win() {
+            gameState = 'WON';
+            const num = Math.floor(Math.random() * 100).toString().padStart(2, '0');
+            luckyNumEl.innerText = num;
+            luckyModal.style.display = 'block';
+        }
+
+        // Iniciar el ciclo una sola vez
+        requestAnimationFrame(gameLoop);
+
+    </script>
+</body>
+</html>
